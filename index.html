@@ -279,6 +279,7 @@ function build() {
   checkpointList = CHECKPOINT_SPAWNS.map(x => ({ x, saved: false }));
   const gaps = [[22, 25], [48, 51], [72, 76], [124, 127], [148, 151], [166, 169]];
   for (let x = 0; x < W; x++) if (!gaps.some(g => x >= g[0] && x <= g[1])) { set(x, 0, 1); set(x, 1, 1); }
+  set(21, 2, 1);
   for (const g of gaps) for (let x = g[0]; x <= g[1]; x++) coinList.push({ x: x + 0.5, y: 4 });
   for (const zone of COIN_GUARD_ZONES) {
     set(zone.left, 2, 1);
