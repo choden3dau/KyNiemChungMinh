@@ -71,6 +71,29 @@ html, body { margin: 0; background: var(--bg); }
   color: white;
   font: inherit;
 }
+#orientationNotice {
+  position: fixed;
+  z-index: 10001;
+  inset: 0;
+  display: none;
+  place-items: center;
+  padding: 24px;
+  background: rgba(14, 17, 24, .97);
+  color: white;
+  font: 18px Arial, sans-serif;
+  text-align: center;
+}
+#orientationNotice.is-required { display: grid; }
+#orientationPanel { width: min(440px, 100%); }
+#lockLandscape {
+  margin-top: 18px;
+  padding: 10px 20px;
+  border: 1px solid rgba(255,255,255,.55);
+  border-radius: 8px;
+  background: #19304b;
+  color: white;
+  font: inherit;
+}
 </style>
 </head>
 <body>
@@ -87,6 +110,12 @@ html, body { margin: 0; background: var(--bg); }
     <button type="button" data-action="right" aria-label="Đi sang phải">▶</button>
   </div>
   <button type="button" data-action="jump" aria-label="Nhảy">NHẢY</button>
+</div>
+<div id="orientationNotice" role="dialog" aria-modal="true" aria-hidden="true">
+  <div id="orientationPanel">
+    <div id="orientationMessage">Vui lòng xoay điện thoại sang ngang để chơi.</div>
+    <button id="lockLandscape" type="button" hidden>Thử bật chế độ ngang</button>
+  </div>
 </div>
 <script src="https://cdn.jsdelivr.net/npm/littlejsengine@1.18.0/dist/littlejs.min.js"></script>
 <script>
@@ -172,19 +201,46 @@ const grid = new Uint8Array(W * H);   // 0 trống, 1 gạch/đất, 2 khối ?,
 let p, enemies, coinList, coinDrops, keyEffects, lifeDrops, powerUps, powerProjectiles, treasureList, checkpointList, score, coins, totalCoins, keys, lives, checkpointX = 3, state, best = 0, prevMid = false;
 let memoryPopup = 0, lockedMessageTimer = 0, checkpointMessageTimer = 0, coinGateTimer = 0;
 const mobileControls = document.getElementById('mobileControls');
+const orientationNotice = document.getElementById('orientationNotice');
+const orientationMessage = document.getElementById('orientationMessage');
+const lockLandscape = document.getElementById('lockLandscape');
 const mobileInput = { left: false, right: false, jump: false };
-const coarsePointer = window.matchMedia('(pointer: coarse)');
+const isMobileDevice = Boolean(navigator.userAgentData && navigator.userAgentData.mobile)
+  || /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent)
+  || (navigator.platform === 'MacIntel' && Number(navigator.maxTouchPoints) > 1);
+const portraitOrientation = window.matchMedia('(orientation: portrait)');
 let mobileControlsVisible = false, prevMobileJump = false;
 
+function updateOrientationRequirement() {
+  const required = mobileControlsVisible && portraitOrientation.matches;
+  orientationNotice.classList.toggle('is-required', required);
+  orientationNotice.setAttribute('aria-hidden', String(!required));
+}
+
 function updateMobileControlsVisibility() {
-  mobileControlsVisible = coarsePointer.matches || Number(navigator.maxTouchPoints) > 0;
+  mobileControlsVisible = isMobileDevice;
   mobileControls.classList.toggle('is-visible', mobileControlsVisible);
   mobileControls.setAttribute('aria-hidden', String(!mobileControlsVisible));
+  updateOrientationRequirement();
 }
 updateMobileControlsVisibility();
 window.addEventListener('resize', updateMobileControlsVisibility);
-if (coarsePointer.addEventListener) coarsePointer.addEventListener('change', updateMobileControlsVisibility);
-else if (coarsePointer.addListener) coarsePointer.addListener(updateMobileControlsVisibility);
+if (portraitOrientation.addEventListener) portraitOrientation.addEventListener('change', updateOrientationRequirement);
+else if (portraitOrientation.addListener) portraitOrientation.addListener(updateOrientationRequirement);
+
+if (screen.orientation && typeof screen.orientation.lock === 'function'
+    && typeof document.documentElement.requestFullscreen === 'function') {
+  lockLandscape.hidden = false;
+  lockLandscape.addEventListener('click', async () => {
+    try {
+      if (!document.fullscreenElement) await document.documentElement.requestFullscreen();
+      await screen.orientation.lock('landscape');
+    } catch (error) {
+      orientationMessage.textContent = 'Không thể tự bật chế độ ngang. Vui lòng xoay điện thoại sang ngang để chơi.';
+      console.warn('Could not lock the screen to landscape:', error);
+    }
+  });
+}
 
 for (const button of mobileControls.querySelectorAll('button')) {
   const action = button.dataset.action, activePointers = new Set();
