@@ -126,8 +126,10 @@ const RUN = 7;             // tốc độ chạy
 const JUMP = 16;           // lực nhảy
 const GRAV = 36;           // trọng lực
 const LIVES = 1;           // số mạng ban đầu
+const MAX_LIVES = 3;
 const FLAG_X = 172;        // chạm tới đây là thắng (cô gái đứng ở đây)
 const VIEW_H = 11;         // số ô nhìn thấy theo chiều dọc (nhỏ = zoom to)
+const MEMORY_MIN_VIEW_SECONDS = 3;
 const QUESTION_DROP_REST_OFFSET = 1.6, QUESTION_DROP_LAUNCH_SPEED = 10;
 
 // Ảnh nhân vật (nhúng sẵn trong file)
@@ -169,14 +171,22 @@ const memoryImages = Array.from({ length: 6 }, (_, index) => {
   image.src = 'memory' + (index + 1) + '.png';
   return image;
 });
-const ENEMY_FRAMES = [[181, 182], [183, 184], [185, 186], [187, 188], [189], [198, 199]];
-const QUESTION_BLOCKS = [8, 12, 14, 16, 26, 40, 62, 78, 82, 98, 107, 111, 120, 128, 144, 164];
+const ENEMY_FRAMES = [[181, 182], [183, 184], [185, 186], [187, 188], [198, 199]];
+const INVULNERABLE_ENEMY_TYPE = ENEMY_FRAMES.findIndex(frames => frames.includes(183));
+const HEART_DROP_ENEMY_TYPE = ENEMY_FRAMES.findIndex(frames => frames.includes(185));
+const FAST_ENEMY_TYPE = ENEMY_FRAMES.findIndex(frames => frames.includes(198));
+const QUESTION_ENEMY_FRAME = 189;
+const QUESTION_BLOCKS = [8, 12, 14, 16, 26, 27, 32, 34, 40, 42, 58, 62, 78, 80, 82, 86, 98, 107, 110, 111, 120, 122, 128, 144, 146, 160, 164, 170];
 const KEY_BLOCKS = new Set([12, 40, 62, 82, 107, 144]);
 const QUESTION_REWARDS = new Map([
-  [8, 'life'], [14, 'enemy'], [16, 'coin'], [26, 'coin'], [78, 'coin'],
-  [98, 'coin'], [111, 'enemy'], [120, 'enemy'], [128, 'coin'], [164, 'enemy'],
+  [8, 'life'], [14, 'enemy'], [16, 'coin'], [26, 'coin'], [34, 'life'], [42, 'enemy'],
+  [78, 'coin'], [86, 'life'], [98, 'coin'], [111, 'enemy'], [120, 'enemy'],
+  [122, 'life'], [128, 'coin'], [160, 'enemy'], [164, 'enemy'], [170, 'life'],
 ]);
-const COIN_REWARD_BLOCKS = new Set(QUESTION_BLOCKS.filter(x => !KEY_BLOCKS.has(x) && QUESTION_REWARDS.get(x) !== 'enemy'));
+const COIN_REWARD_BLOCKS = new Set(QUESTION_BLOCKS.filter(x =>
+  !KEY_BLOCKS.has(x) && QUESTION_REWARDS.get(x) !== 'enemy' && QUESTION_REWARDS.get(x) !== 'life'));
+const BONUS_COIN_SPAWNS = [28.5, 52.5, 77.5];
+const TOTAL_COINS = 88;
 const CHECKPOINT_SPAWNS = [53.5, 108.5, 139.5];
 const TREASURE_SPAWNS = [
   { x: 32.5, y: 2.6, memory: 1 },
@@ -186,7 +196,7 @@ const TREASURE_SPAWNS = [
   { x: 130.5, y: 5.5, memory: 5 },
   { x: 162.5, y: 2.6, memory: 6 },
 ];
-const POWERUP_SPAWNS = [11.5, 58.5, 86.5, 115.5, 141.5, 154.5];
+const POWERUP_SPAWNS = [8.5, 11.5, 35.5, 58.5, 86.5, 105.5, 115.5, 128.5, 141.5, 154.5, 171.5];
 const ENEMY_SPAWNS = [14, 20, 34, 40, 56, 64, 70, 80, 88, 92, 96, 114, 121, 133, 142, 153, 176];
 const COIN_GUARD_ZONES = [
   { left: 4, right: 10, enemyX: 7.5, coins: [5.5, 7.5, 9.5] },
@@ -199,7 +209,7 @@ let DECOR = [];
 
 const grid = new Uint8Array(W * H);   // 0 trống, 1 gạch/đất, 2 khối ?, 3 khối đã dùng, 4 ống
 let p, enemies, coinList, coinDrops, keyEffects, lifeDrops, powerUps, powerProjectiles, treasureList, checkpointList, score, coins, totalCoins, keys, lives, checkpointX = 3, state, best = 0, prevMid = false;
-let memoryPopup = 0, lockedMessageTimer = 0, checkpointMessageTimer = 0, coinGateTimer = 0;
+let memoryPopup = 0, memoryPopupElapsed = 0, lockedMessageTimer = 0, checkpointMessageTimer = 0, coinGateTimer = 0;
 const mobileControls = document.getElementById('mobileControls');
 const orientationNotice = document.getElementById('orientationNotice');
 const orientationMessage = document.getElementById('orientationMessage');
@@ -248,7 +258,7 @@ for (const button of mobileControls.querySelectorAll('button')) {
     event.preventDefault();
     event.stopPropagation();
     startThemeMusic();
-    if (memoryPopup) memoryPopup = 0;
+    if (memoryPopup && memoryPopupElapsed >= MEMORY_MIN_VIEW_SECONDS) memoryPopup = 0;
     else if (state === 'intro') state = 'play';
     else if (state !== 'play') start();
     activePointers.add(event.pointerId);
@@ -286,6 +296,7 @@ function build() {
     set(zone.right, 2, 1);
     for (const x of zone.coins) coinList.push({ x, y: 3.4 });
   }
+  for (const x of BONUS_COIN_SPAWNS) coinList.push({ x, y: 3.4 });
   // [x, y, độ dài block, số xu nếu khác độ dài]
   for (const [x, y, n, coinCount = n] of [[18, 4, 3], [36, 4, 4], [38, 7, 3], [54, 4, 3], [57, 6, 3], [66, 4, 5], [90, 4, 3], [94, 6, 3], [114, 4, 3], [130, 4, 4], [138, 7, 3], [140, 4, 3], [154, 4, 4, 3]])
     for (let i = 0; i < n; i++) {
@@ -301,18 +312,18 @@ function build() {
     set(x, 4, 2);
   }
   ENEMY_SPAWNS.forEach((x, i) => enemies.push({
-    x, y: 2.5, w: 0.8, h: 0.8, vx: 0, vy: 0, dir: -1, type: i % ENEMY_FRAMES.length,
+    x, y: 2.5, lastSafeX: x, lastSafeY: 2.5, w: 0.8, h: 0.8, vx: 0, vy: 0, dir: -1, type: i % ENEMY_FRAMES.length,
   }));
   GUARD_ENEMY_SPAWNS.forEach((spawn, i) => enemies.push({
-    ...spawn, w: 0.8, h: 0.8, vx: 0, vy: 0, dir: i % 2 ? 1 : -1,
+    ...spawn, lastSafeX: spawn.x, lastSafeY: spawn.y, w: 0.8, h: 0.8, vx: 0, vy: 0, dir: i % 2 ? 1 : -1,
     type: (ENEMY_SPAWNS.length + i) % ENEMY_FRAMES.length,
   }));
-  totalCoins = coinList.length + COIN_REWARD_BLOCKS.size;
+  totalCoins = TOTAL_COINS;
   DECOR = placeDecorations();
 }
 
-function respawn() { p = { x: checkpointX === 3 ? 3 : checkpointX + 0.75, y: 3, w: 0.8, h: 0.95, vx: 0, vy: 0, face: 1, coy: 0, ground: false, inv: 1.5 }; }
-function start() { setMusicTrack('opening'); checkpointX = 3; build(); respawn(); score = 0; coins = 0; keys = 0; lives = LIVES; state = 'play'; memoryPopup = 0; lockedMessageTimer = 0; checkpointMessageTimer = 0; coinGateTimer = 0; }
+function respawn() { p = { x: checkpointX === 3 ? 3 : checkpointX + 0.75, y: 3, w: 0.65, h: 0.95, vx: 0, vy: 0, face: 1, coy: 0, ground: false, inv: 1.5 }; }
+function start() { setMusicTrack('opening'); checkpointX = 3; build(); respawn(); score = 0; coins = 0; keys = 0; lives = LIVES; state = 'play'; memoryPopup = 0; memoryPopupElapsed = 0; lockedMessageTimer = 0; checkpointMessageTimer = 0; coinGateTimer = 0; }
 function die() { lives--; if (lives <= 0) { state = 'over'; best = Math.max(best, score); } else respawn(); }
 
 function hit(o) {
@@ -346,14 +357,14 @@ function move(o, dt, isP) {
               const reward = QUESTION_REWARDS.get(x) || 'coin';
               if (reward === 'life') {
                 lifeDrops.push({
-                  x: x + 0.9, y: ty + 1.4, restY: ty + QUESTION_DROP_REST_OFFSET,
+                  x: x + 0.5, y: ty + 1.4, restY: ty + QUESTION_DROP_REST_OFFSET,
                   w: 0.65, h: 0.65, vx: 0, vy: QUESTION_DROP_LAUNCH_SPEED, ground: false, collected: false,
                 });
                 score += 100;
               } else if (reward === 'enemy') {
                 enemies.push({
                   x: x + 0.5, y: ty + 1.4, w: 0.8, h: 0.8, vx: 0, vy: 0,
-                  dir: x % 2 ? 1 : -1, type: (enemies.length + x) % ENEMY_FRAMES.length,
+                  dir: 1, type: 0, questionEnemy: true,
                 });
               }
               if (COIN_REWARD_BLOCKS.has(x))
@@ -368,6 +379,48 @@ function move(o, dt, isP) {
     } else { o.y = Math.floor(o.y - o.h / 2) + 1 + o.h / 2 + 0.002; o.ground = true; }
     o.vy = 0;
   }
+}
+
+function disableEnemy(enemy) {
+  enemy.disabledTimer = 3;
+  enemy.vx = 0;
+  enemy.vy = 0;
+}
+
+function isInvulnerableEnemy(enemy) {
+  return !enemy.questionEnemy && enemy.type === INVULNERABLE_ENEMY_TYPE;
+}
+
+function hasGroundAhead(enemy, direction) {
+  const column = Math.floor(enemy.x + direction * (enemy.w / 2 + 0.15));
+  const supportRow = Math.floor(enemy.y - enemy.h / 2 - 0.01) - 1;
+  for (let y = supportRow; y >= Math.max(0, supportRow - 6); y--)
+    if (solid(column, y)) return true;
+  return false;
+}
+
+function dropHeartFromEnemy(enemy) {
+  const size = 0.65, x = enemy.x, y = enemy.y + 0.3;
+  let restY = -3;
+  for (let tileY = Math.min(H - 1, Math.floor(y - size / 2)); tileY >= 0; tileY--) {
+    if (!solid(Math.floor(x), tileY)) continue;
+    restY = tileY + 1 + size / 2 + 0.002;
+    break;
+  }
+  lifeDrops.push({
+    x, y, restY, w: size, h: size, vx: 0, vy: QUESTION_DROP_LAUNCH_SPEED,
+    ground: false, collected: false, pickupDelay: 0.5,
+  });
+}
+
+function defeatEnemy(enemy) {
+  if (isInvulnerableEnemy(enemy)) {
+    disableEnemy(enemy);
+    return;
+  }
+  if (!enemy.questionEnemy && enemy.type === HEART_DROP_ENEMY_TYPE)
+    dropHeartFromEnemy(enemy);
+  enemy.dead = true;
 }
 
 function updateRewardDrop(drop, dt) {
@@ -385,6 +438,11 @@ function gameInit() { start(); state = 'intro'; }
 
 function showMemory(number) {
   memoryPopup = number;
+  memoryPopupElapsed = 0;
+}
+
+function hasCollectedAllMemories() {
+  return treasureList.length === memoryImages.length && treasureList.every(t => t.opened);
 }
 
 function gameUpdate() {
@@ -395,7 +453,10 @@ function gameUpdate() {
   setCameraPos(vec2(camX, VIEW_H / 2));
 
   if (memoryPopup) {
-    if (keyWasPressed('Space') || keyWasPressed('Enter') || mouseWasPressed(0)) memoryPopup = 0;
+    memoryPopupElapsed = Math.min(MEMORY_MIN_VIEW_SECONDS,
+      memoryPopupElapsed + Math.max(0, timeDelta));
+    if (memoryPopupElapsed >= MEMORY_MIN_VIEW_SECONDS
+        && (keyWasPressed('Space') || keyWasPressed('Enter') || mouseWasPressed(0))) memoryPopup = 0;
     return;
   }
   if (state === 'intro') {
@@ -454,10 +515,12 @@ function gameUpdate() {
 
   for (const drop of lifeDrops) {
     if (drop.collected) continue;
+    if (drop.pickupDelay > 0) drop.pickupDelay = Math.max(0, drop.pickupDelay - dt);
     updateRewardDrop(drop, dt);
-    if (Math.abs(drop.x - p.x) < 0.8 && Math.abs(drop.y - p.y) < 0.9) {
+    if (lives < MAX_LIVES && (drop.pickupDelay || 0) <= 0
+        && Math.abs(drop.x - p.x) < 0.8 && Math.abs(drop.y - p.y) < 0.9) {
       drop.collected = true;
-      lives++;
+      lives = Math.min(MAX_LIVES, lives + 1);
     }
   }
   lifeDrops = lifeDrops.filter(drop => !drop.collected);
@@ -475,7 +538,7 @@ function gameUpdate() {
     powerUp.collected = true;
     let nearest = null, nearestDistance = Infinity;
     for (const e of enemies) {
-      if (e.dead) continue;
+      if (e.dead || e.disabledTimer > 0) continue;
       const dx = e.x - p.x, dy = e.y - p.y, distance = dx * dx + dy * dy;
       if (distance < nearestDistance) { nearest = e; nearestDistance = distance; }
     }
@@ -484,14 +547,14 @@ function gameUpdate() {
     }
   }
   for (const projectile of powerProjectiles) {
-    if (projectile.target.dead) {
+    if (projectile.target.dead || projectile.target.disabledTimer > 0) {
       projectile.finished = true;
       continue;
     }
     const dx = projectile.target.x - projectile.x, dy = projectile.target.y - projectile.y;
     const distance = Math.hypot(dx, dy), step = 14 * dt;
     if (distance <= step + 0.35) {
-      projectile.target.dead = true;
+      defeatEnemy(projectile.target);
       projectile.finished = true;
       score += 100;
     } else {
@@ -514,19 +577,51 @@ function gameUpdate() {
 
   // Kẻ địch
   for (const e of enemies) {
-    if (e.dead || Math.abs(e.x - p.x) > 18) continue;
-    if (e.wall) e.dir = -e.dir;
-    e.vx = e.dir * 1.6; e.vy -= GRAV * dt;
+    if (e.dead) continue;
+    if (e.disabledTimer > 0) {
+      e.disabledTimer = Math.max(0, e.disabledTimer - dt);
+      continue;
+    }
+    if (!e.questionEnemy && Math.abs(e.x - p.x) > 18) continue;
+    if (e.wall) {
+      if (e.questionEnemy && e.ground) {
+        e.jumpStreak = (e.jumpStreak || 0) + 1;
+        if (e.jumpStreak >= 2) e.dir = 1;
+        e.vy = JUMP;
+      }
+      else if (!e.questionEnemy) e.dir = -e.dir;
+    }
+    if (e.questionEnemy && e.ground && !e.wall) e.jumpStreak = 0;
+    if (e.ground && !hasGroundAhead(e, e.dir)) e.dir = -e.dir;
+    const speedBoost = !e.questionEnemy && e.type === FAST_ENEMY_TYPE
+      && Math.hypot(e.x - p.x, e.y - p.y) < 8 ? 1.3 : 1;
+    e.vx = e.dir * 1.6 * speedBoost;
+    e.vy -= GRAV * dt;
     move(e, dt, false);
-    if (e.y < -3) { e.dead = true; continue; }
+    if (e.ground) {
+      e.lastSafeX = e.x;
+      e.lastSafeY = e.y;
+    }
+    if (e.y < -3) {
+      if (isInvulnerableEnemy(e)) {
+        e.x = e.lastSafeX;
+        e.y = e.lastSafeY;
+        disableEnemy(e);
+      } else e.dead = true;
+      continue;
+    }
     if (Math.abs(e.x - p.x) < 0.8 && Math.abs(e.y - p.y) < 0.85) {
-      if (p.vy < 0 && p.y - p.h / 2 > e.y - 0.1) { e.dead = true; p.vy = 10; score += 100; }
+      if (p.vy < 0 && p.y - p.h / 2 > e.y - 0.1) {
+        defeatEnemy(e);
+        p.vy = 10;
+        score += 100;
+      }
       else if (p.inv <= 0) { die(); return; }
     }
   }
 
   if (p.x > FLAG_X) {
-    if (coins >= totalCoins) {
+    if (coins >= totalCoins && hasCollectedAllMemories()) {
       state = 'win';
       score += lives * 200;
       best = Math.max(best, score);
@@ -705,7 +800,7 @@ function gameRenderPost() {
     if (Math.abs(d.x - vx) < hw) drawImg(SPR[d.sprite], d.x, 2 + d.height / 2, d.height);
   drawPlayerBody();
 
-  if (coins >= totalCoins) {
+  if (coins >= totalCoins && hasCollectedAllMemories()) {
     drawImg(IMG.female, FLAG_X + 1.8, 2 + 1.25, 2.5);                    // cô gái - phần thưởng
   }
   for (const checkpoint of checkpointList) {
@@ -735,8 +830,12 @@ function gameRenderPost() {
   }
   for (const e of enemies) {
     if (e.dead || Math.abs(e.x - vx) >= hw) continue;
-    const frames = ENEMY_FRAMES[e.type], sprite = frames[Math.floor(time * 4) % frames.length];
+    const frames = e.questionEnemy ? [QUESTION_ENEMY_FRAME] : ENEMY_FRAMES[e.type];
+    const sprite = frames[Math.floor(time * 4) % frames.length];
+    mainContext.save();
+    if (e.disabledTimer > 0) mainContext.globalAlpha = 0.35;
     drawImg(SPR[sprite], e.x, e.y, 0.95);
+    mainContext.restore();
   }
   for (const projectile of powerProjectiles)
     if (Math.abs(projectile.x - vx) < hw) drawImg(SPR[145], projectile.x, projectile.y, 0.9);
@@ -772,8 +871,11 @@ function gameRenderPost() {
     drawTextScreen('Cần chìa khóa để mở!', vec2(cx, 92), 28, C(1, 0.85, 0.3));
   if (checkpointMessageTimer > 0)
     drawTextScreen('Đã lưu điểm hồi sinh!', vec2(cx, 160), 24, C(0.7, 1, 0.8));
-  if (coinGateTimer > 0)
-    drawTextScreen('Cần thu thập đủ xu để kết thúc: ' + coins + '/' + totalCoins, vec2(cx, 194), 24, C(1, 0.85, 0.3));
+  if (coinGateTimer > 0) {
+    const memoriesCollected = treasureList.filter(t => t.opened).length;
+    drawTextScreen('Xu: ' + coins + '/' + totalCoins, vec2(cx, 194), 24, C(1, 0.85, 0.3));
+    drawTextScreen('Kỷ niệm: ' + memoriesCollected + '/' + memoryImages.length, vec2(cx, 224), 24, C(1, 0.85, 0.3));
+  }
 
   if (state === 'win') {
     const y = mainCanvasSize.y * 0.08 + mainCanvasSize.y * 0.5;
@@ -811,7 +913,10 @@ function gameRenderPost() {
     if (!image || !image.complete)
       drawTextScreen('Đang tải kỷ niệm...', vec2(cx, panelY + panelH / 2), 22, white);
     drawTextScreen('Kỷ niệm yêu nhau số ' + memoryPopup, vec2(cx, panelY + 28), 30, white);
-    drawTextScreen('Nhấn Space hoặc chạm để tiếp tục', vec2(cx, panelY + panelH - 22), 20, white);
+    drawTextScreen(memoryPopupElapsed >= MEMORY_MIN_VIEW_SECONDS
+      ? 'Nhấn Space hoặc chạm để tiếp tục'
+      : 'Xem kỷ niệm thêm ' + Math.ceil(MEMORY_MIN_VIEW_SECONDS - memoryPopupElapsed) + ' giây...',
+      vec2(cx, panelY + panelH - 22), 20, white);
   }
 
   if (state === 'intro') {
@@ -824,7 +929,7 @@ function gameRenderPost() {
     mainContext.fillRect(panelX, panelY, panelW, panelH);
     mainContext.restore();
     drawTextScreen('CÁCH HOÀN THÀNH MÀN CHƠI', vec2(cx, panelY + 42), 30, white);
-    drawTextScreen('Thu thập đủ ' + totalCoins + ' xu để đưa cô ấy đi ăn.', vec2(cx, panelY + 88), 24, white);
+    drawTextScreen('Thu thập đủ ' + totalCoins + ' xu và mở đủ ' + memoryImages.length + ' kỷ niệm.', vec2(cx, panelY + 88), 24, white);
     drawTextScreen('Hộp ? có chìa khóa; dùng chìa để mở rương kỷ niệm.', vec2(cx, panelY + 126), 22, white);
     drawTextScreen('Đến gặp Hương ở cuối màn để chiến thắng.', vec2(cx, panelY + 164), 22, white);
     drawTextScreen('A/D hoặc phím mũi tên để đi; Space để nhảy.', vec2(cx, panelY + 202), 21, white);
